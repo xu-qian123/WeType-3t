@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -367,6 +368,21 @@ object GestureActionExecutor {
      * 键盘面板拉起 (剪贴板/常用语走宿主原生导航，找字走旧面板控制器兜底)
      */
     private fun handleOpenPanel(view: View, action: GestureAction) {
+        if (action == GestureAction.OpenFindWord) {
+            // Same arguments as 4.0.2 toolbar.m#I after resolving Kotlin defaults.
+            // The host initializes handwriting and chooses the T9 or T26 panel.
+            val opened = runCatching {
+                val util = view.context.classLoader.loadClass("com.tencent.wetype.plugin.hld.utils.x")
+                val method = util.getDeclaredMethod(
+                    "e", java.lang.Boolean.TYPE, Bundle::class.java, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE
+                )
+                check(method.returnType == Void.TYPE && !Modifier.isStatic(method.modifiers))
+                val instance = util.getDeclaredField("a").apply { isAccessible = true }.get(null)
+                method.invoke(instance, false, Bundle(), true, false)
+            }
+            if (opened.isSuccess) return
+            Log.e("[$TAG] Native handwriting unavailable: ${opened.exceptionOrNull()?.message}")
+        }
         // 优先走宿主原生导航 N.n3/p3/k3(CustomPhraseAndClipboard, Bundle{target_tab_index})，
         // 与剪贴板搜索/图片预览回跳同契约；旧 findPanelController 在现版本根本找不到控制器。
         if (action == GestureAction.OpenClipboard) {

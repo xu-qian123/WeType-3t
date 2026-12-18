@@ -96,6 +96,19 @@ internal object WeTypeClipboardRetentionGuard {
     private fun hookExpiredQueries(dao: Any) {
         val daoClass = dao.javaClass
 
+        // B.u also queries by createTime before checking remote/image expiry. A short
+        // retention setting can take this path without reading the THREE_MONTHS enum.
+        daoClass.declaredMethods.singleOrNull {
+            it.name == "m" && it.parameterTypes.contentEquals(arrayOf(java.lang.Long.TYPE)) &&
+                List::class.java.isAssignableFrom(it.returnType)
+        }?.hookReplace {
+            if (WeTypeSettings.isRemoveClipboardRetentionLimitXposed() && stackHasFrame(CLIPBOARD_MGR_CLASS, "u")) {
+                emptyList<Any>()
+            } else {
+                ProceedWithOriginal
+            }
+        }
+
         // 1. dao.o(long)
         daoClass.declaredMethods.firstOrNull {
             it.name == "o" && it.parameterTypes.size == 1 &&

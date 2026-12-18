@@ -43,9 +43,7 @@ internal object WeTypeClipboardImageLoader {
 
     private const val GLIDE_MANAGER_METHOD = "u"
     private const val GLIDE_BUILDER_METHOD = "r"
-    private const val GLIDE_LOAD_METHOD = "M0"
     private const val GLIDE_LISTENER_METHOD = "H0"
-    private const val GLIDE_SUBMIT_METHOD = "R0"
     private const val TARGET_REQUEST_METHOD = "a"
 
     private const val FAILURE_BACKOFF_MS = 30_000L
@@ -154,10 +152,15 @@ internal object WeTypeClipboardImageLoader {
     }
 
     private fun resolveTempPathHandles(classLoader: ClassLoader) {
-        val x1 = runCatching { Class.forName(X1_CLASS, false, classLoader) }.getOrNull()
-        x1Extension = x1?.declaredMethods?.firstOrNull {
-            Modifier.isStatic(it.modifiers) && it.parameterTypes.size == 1 &&
-                it.parameterTypes[0] == String::class.java && it.returnType == String::class.java
+        // S33 uses v1.a(path) on 4.0.2. v1.b has the same signature but accepts a URL.
+        x1Extension = listOf(
+            "com.tencent.wetype.plugin.hld.utils.v1", "com.tencent.wetype.plugin.hld.utils.w1", X1_CLASS
+        ).firstNotNullOfOrNull { name ->
+            val cls = runCatching { Class.forName(name, false, classLoader) }.getOrNull()
+            cls?.declaredMethods?.firstOrNull {
+                it.name == "a" && Modifier.isStatic(it.modifiers) && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == String::class.java && it.returnType == String::class.java
+            }
         }?.apply { isAccessible = true }
         val util = runCatching { Class.forName(WX_IME_UTIL_CLASS, false, classLoader) }.getOrNull() ?: return
         wxImeUtil = staticSelfInstance(util)
@@ -284,14 +287,15 @@ internal object WeTypeClipboardImageLoader {
         val builder = findMethod(manager.javaClass, GLIDE_BUILDER_METHOD) {
             it.parameterTypes.isEmpty()
         }?.invoke(manager) ?: error("RequestBuilder unavailable")
-        val loaded = findMethod(builder.javaClass, GLIDE_LOAD_METHOD) {
-            it.parameterTypes.size == 1 && it.parameterTypes[0] == String::class.java
+        val loaded = findMethod(builder.javaClass, "L0", "M0") {
+            it.parameterTypes.size == 1 && it.parameterTypes[0] == String::class.java &&
+                it.returnType.isInstance(builder)
         }?.invoke(builder, payload.url) ?: error("load() unavailable")
         val withListener = findMethod(loaded.javaClass, GLIDE_LISTENER_METHOD) {
             it.parameterTypes.size == 1 && it.parameterTypes[0].isInstance(listener)
         }?.invoke(loaded, listener) ?: error("listener() unavailable")
-        val target = findMethod(withListener.javaClass, GLIDE_SUBMIT_METHOD) {
-            it.parameterTypes.isEmpty()
+        val target = findMethod(withListener.javaClass, "Q0", "R0") {
+            it.parameterTypes.isEmpty() && it.returnType.name == "r1.k"
         }?.invoke(withListener) ?: error("submit() unavailable")
         // 持有 Request 引用直到回调，防止 submit 目标被提前回收。
         val request = findMethod(target.javaClass, TARGET_REQUEST_METHOD) {
@@ -302,12 +306,12 @@ internal object WeTypeClipboardImageLoader {
 
     private inline fun findMethod(
         cls: Class<*>,
-        name: String,
+        vararg names: String,
         predicate: (Method) -> Boolean
     ): Method? {
         var current: Class<*>? = cls
         while (current != null) {
-            current.declaredMethods.firstOrNull { it.name == name && predicate(it) }?.let {
+            current.declaredMethods.firstOrNull { it.name in names && predicate(it) }?.let {
                 it.isAccessible = true
                 return it
             }

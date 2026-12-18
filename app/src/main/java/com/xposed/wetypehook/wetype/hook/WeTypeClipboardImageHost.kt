@@ -35,10 +35,12 @@ internal object WeTypeClipboardImageHost {
     private const val IMAGE_CARD_CLASS = "com.tencent.wetype.plugin.hld.keyboard.k"
 
     private val SCALE_INSTANCE_CLASSES = arrayOf(
+        "com.tencent.wetype.plugin.hld.utils.l1",
         "com.tencent.wetype.plugin.hld.utils.n1",
         "com.tencent.wetype.plugin.hld.utils.m1"
     )
     private val RAW_SCALE_CLASSES = arrayOf(
+        "com.tencent.wetype.plugin.hld.utils.p1",
         "com.tencent.wetype.plugin.hld.utils.r1",
         "com.tencent.wetype.plugin.hld.utils.q1"
     )
@@ -160,10 +162,12 @@ internal object WeTypeClipboardImageHost {
         val baseClass = Class.forName(
             "com.tencent.wetype.plugin.hld.keyboard.l", false, classLoader
         )
+        // 4.0.2 moved back to A0; B0 now returns a boolean.
+        val backName = if (baseClass.getDeclaredMethod("B0").returnType == Boolean::class.javaPrimitiveType) "A0" else "B0"
         val backMethod = baseClass.declaredMethods.firstOrNull {
-            it.name == "B0" && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
+            it.name == backName && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
         } ?: run {
-            AndroidLog.e(TAG, "image preview back method missing (keyboard.l#B0)")
+            AndroidLog.e(TAG, "image preview back method missing (keyboard.l#$backName)")
             return
         }
         backMethod.isAccessible = true
@@ -175,7 +179,7 @@ internal object WeTypeClipboardImageHost {
                 param.result = null
             }
         }
-        AndroidLog.i(TAG, "hooked image preview back (keyboard.l#B0)")
+        AndroidLog.i(TAG, "hooked image preview back (keyboard.l#$backName)")
     }
 
     /**
@@ -281,8 +285,9 @@ internal object WeTypeClipboardImageHost {
         }
         for (name in RAW_SCALE_CLASSES) {
             val cls = runCatching { Class.forName(name, false, classLoader) }.getOrNull() ?: continue
+            val scaleName = if (name.endsWith(".p1")) "d0" else "e0"
             val e0 = cls.declaredMethods.firstOrNull {
-                it.name == "e0" && Modifier.isStatic(it.modifiers) &&
+                it.name == scaleName && Modifier.isStatic(it.modifiers) &&
                     (it.parameterTypes.size == 1) &&
                     (it.parameterTypes[0] == Int::class.javaPrimitiveType || it.parameterTypes[0] == Integer::class.java) &&
                     (it.returnType == Int::class.javaPrimitiveType || it.returnType == Integer::class.java)

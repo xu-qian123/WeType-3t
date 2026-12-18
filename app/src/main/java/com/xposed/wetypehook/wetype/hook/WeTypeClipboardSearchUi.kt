@@ -205,20 +205,24 @@ internal object WeTypeClipboardSearchUi {
             check(panelClass.isEnum)
             val panel = panelClass.enumConstants?.single { (it as Enum<*>).name == "CustomPhraseAndClipboard" }
                 ?: error("Missing CustomPhraseAndClipboard panel")
-            val navigation = n.declaredMethods.firstOrNull {
-                (it.name == "o3" || it.name == "n3" || it.name == "p3") && it.parameterTypes.size == 2 &&
-                    it.parameterTypes[0] == panelClass &&
-                    it.parameterTypes[1] == android.os.Bundle::class.java &&
-                    it.returnType == Void.TYPE
-            } ?: n.declaredMethods.firstOrNull {
+            // WxHldService.X1 uses s3 after setting target_tab_index on 60201.
+            // n3 has the same descriptor but takes the animated switch path.
+            val switches = n.declaredMethods.filter {
                 it.parameterTypes.size == 2 &&
                     it.parameterTypes[0] == panelClass &&
                     it.parameterTypes[1] == android.os.Bundle::class.java &&
-                    it.returnType == Void.TYPE
+                    it.returnType == Void.TYPE && !java.lang.reflect.Modifier.isStatic(it.modifiers)
+            }
+            val navigation = if (uses402Layout) {
+                switches.singleOrNull { it.name == "s3" }
+            } else {
+                switches.firstOrNull { it.name == "o3" || it.name == "n3" || it.name == "p3" }
+                    ?: switches.singleOrNull()
             } ?: error("Missing native scene navigation")
             val candidateClass = Class.forName("com.tencent.wetype.plugin.hld.candidate.ImeCandidateView", false, cl)
             val candidate = n.declaredMethods.firstOrNull {
-                it.parameterTypes.isEmpty() && candidateClass.isAssignableFrom(it.returnType)
+                it.parameterTypes.isEmpty() && candidateClass.isAssignableFrom(it.returnType) &&
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers)
             } ?: error("Missing native candidate view getter")
             val engine = Class.forName("com.tencent.wetype.plugin.hld.model.i0", false, cl)
             val pending = engine.declaredMethods.firstOrNull {
@@ -788,6 +792,16 @@ internal object WeTypeClipboardSearchUi {
     private var pendingKeyword = ""
     @Volatile
     private var hostClassLoader: ClassLoader? = null
+
+    // 60201 shifted S15's methods by one. The old names still exist with unrelated
+    // signatures (notably f1 is now a static Kotlin default-argument bridge).
+    private var uses402Layout = false
+    private val switchTabName get() = if (uses402Layout) "e1" else "f1"
+    private val applyTabBundleName get() = if (uses402Layout) "X0" else "Y0"
+    private val showPanelName get() = if (uses402Layout) "h0" else "i0"
+    private val refreshCandidateName get() = if (uses402Layout) "C2" else "A2"
+    private val refreshKeyboardName get() = if (uses402Layout) "f0" else "e0"
+    private val dropdownToggleName get() = if (uses402Layout) "r0" else "s0"
     @Volatile
     private var overlayParentRef: java.lang.ref.WeakReference<ViewGroup>? = null
     @Volatile
@@ -817,10 +831,18 @@ internal object WeTypeClipboardSearchUi {
                 AndroidLog.e(TAG, "S15 host class not found, skip search UI mount")
                 return
             }
-            val triggerNames = setOf("f1", "Y0", "i0", "a1", "d1", "O")
+            uses402Layout = runCatching {
+                s15.getDeclaredMethod("X0", android.os.Bundle::class.java)
+                s15.getDeclaredMethod("e1", Integer.TYPE, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
+            }.isSuccess
+            val triggerNames = if (uses402Layout) {
+                setOf(switchTabName, applyTabBundleName, showPanelName, "Z0", "c1", "N")
+            } else {
+                setOf(switchTabName, applyTabBundleName, showPanelName, "a1", "d1", "O")
+            }
             var count = 0
             for (method in s15.declaredMethods) {
-                if (method.name !in triggerNames) continue
+                if (method.name !in triggerNames || java.lang.reflect.Modifier.isStatic(method.modifiers)) continue
                 try {
                     method.isAccessible = true
                     method.hookAfter { param ->
@@ -878,7 +900,8 @@ internal object WeTypeClipboardSearchUi {
                 return
             }
             val targets = nClass.declaredMethods.filter {
-                it.name == "J3" || it.name == "updateInputView"
+                (it.name == (if (uses402Layout) "O3" else "J3") || it.name == "updateInputView") &&
+                    it.parameterCount == 0 && it.returnType == Void.TYPE
             }
             if (targets.isEmpty()) {
                 AndroidLog.e(TAG, "strip F31 window clamp: N#J3(updateInputView) not found, disabled")
@@ -2217,7 +2240,7 @@ internal object WeTypeClipboardSearchUi {
                 return
             }
             for (method in svc.declaredMethods) {
-                if (method.name != "A") continue
+                if (method.name != "A" && method.name != "B") continue
                 val pt = method.parameterTypes
                 if (pt.size != 1 || pt[0] != java.lang.Boolean.TYPE) continue
                 if (!InputConnection::class.java.isAssignableFrom(method.returnType)) continue
@@ -2243,9 +2266,9 @@ internal object WeTypeClipboardSearchUi {
                         }
                         ProceedWithOriginal
                     }
-                    AndroidLog.i(TAG, "hooked WxHldService#A for search input routing")
+                    AndroidLog.i(TAG, "hooked WxHldService#${method.name} for search input routing")
                 } catch (t: Throwable) {
-                    AndroidLog.e(TAG, "hook WxHldService#A failed: ${t.message}")
+                    AndroidLog.e(TAG, "hook WxHldService#${method.name} failed: ${t.message}")
                 }
             }
         } catch (t: Throwable) {
@@ -2602,12 +2625,12 @@ internal object WeTypeClipboardSearchUi {
     private fun recordTabIndex(host: Any, methodName: String, args: Array<Any?>) {
         try {
             when (methodName) {
-                "f1" -> {
+                switchTabName -> {
                     val index = args.firstOrNull() as? Int ?: return
                     tabIndexByHost[host] = index
                     pinTabHost(host)
                 }
-                "Y0" -> {
+                applyTabBundleName -> {
                     val bundle = args.firstOrNull() as? android.os.Bundle ?: return
                     if (bundle.containsKey("target_tab_index")) {
                         tabIndexByHost[host] = bundle.getInt("target_tab_index", TAB_CLIPBOARD)
@@ -2630,7 +2653,7 @@ internal object WeTypeClipboardSearchUi {
                     }
                 }
                 // S5e-A4：缓存 i0 原生 key 实参（无法合成，回放渲染必需）。
-                "i0" -> {
+                showPanelName -> {
                     val key = args.firstOrNull() ?: return
                     pinTabHost(host)
                     try {
@@ -2694,7 +2717,7 @@ internal object WeTypeClipboardSearchUi {
     private fun findF1SingleInt(host: Any): java.lang.reflect.Method? {
         return try {
             host.javaClass.declaredMethods.firstOrNull {
-                it.name == "f1" && it.parameterTypes.size == 1 &&
+                it.name == switchTabName && it.parameterTypes.size == 1 &&
                     (it.parameterTypes[0] == Int::class.javaPrimitiveType ||
                         it.parameterTypes[0] == Integer::class.java)
             }
@@ -2706,7 +2729,7 @@ internal object WeTypeClipboardSearchUi {
     private fun findY0Bundle(host: Any): java.lang.reflect.Method? {
         return try {
             host.javaClass.declaredMethods.firstOrNull {
-                it.name == "Y0" && it.parameterTypes.size == 1 &&
+                it.name == applyTabBundleName && it.parameterTypes.size == 1 &&
                     it.parameterTypes[0] == android.os.Bundle::class.java
             }
         } catch (_: Throwable) {
@@ -2718,7 +2741,7 @@ internal object WeTypeClipboardSearchUi {
     private fun findF1Triple(host: Any): java.lang.reflect.Method? {
         return try {
             host.javaClass.declaredMethods.firstOrNull {
-                it.name == "f1" && it.parameterTypes.size == 3 &&
+                it.name == switchTabName && it.parameterTypes.size == 3 &&
                     it.parameterTypes[0] == Int::class.javaPrimitiveType &&
                     it.parameterTypes[1] == java.lang.Boolean.TYPE &&
                     it.parameterTypes[2] == java.lang.Boolean.TYPE
@@ -4019,7 +4042,7 @@ internal object WeTypeClipboardSearchUi {
         f41ExpandHooked = true
         try {
             val s0 = parts.k.javaClass.declaredMethods.firstOrNull {
-                it.name == "s0" && it.parameterTypes.isEmpty()
+                it.name == dropdownToggleName && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
             } ?: run {
                 f41ExpandHooked = false
                 return
@@ -4064,7 +4087,7 @@ internal object WeTypeClipboardSearchUi {
     private fun closeNativeDropdownF41(k: View) {
         try {
             val s0 = k.javaClass.declaredMethods.firstOrNull {
-                it.name == "s0" && it.parameterTypes.isEmpty()
+                it.name == dropdownToggleName && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
             } ?: return
             s0.isAccessible = true
             // s0为toggle：仅当下拉展开（selection==2）才调关；否则不动防误开。
@@ -4079,7 +4102,7 @@ internal object WeTypeClipboardSearchUi {
             }.getOrNull()
             if (sel == 2) {
                 s0.invoke(k)
-                AndroidLog.i(TAG, "strip F41 dropdown: closed via k#s0 (sel=2)")
+                AndroidLog.i(TAG, "strip F41 dropdown: closed via k#$dropdownToggleName (sel=2)")
             }
         } catch (t: Throwable) {
             AndroidLog.e(TAG, "strip F41 dropdown close failed: $t")
@@ -8253,7 +8276,7 @@ internal object WeTypeClipboardSearchUi {
             var okE0 = true
             runCatching {
                 val a2 = nClass.declaredMethods.firstOrNull {
-                    it.name == "A2" && it.parameterTypes.isEmpty()
+                    it.name == refreshCandidateName && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
                 } ?: throw NoSuchMethodException("A2")
                 a2.isAccessible = true
                 a2.invoke(inst)
@@ -8263,7 +8286,7 @@ internal object WeTypeClipboardSearchUi {
             }
             runCatching {
                 val e0 = nClass.declaredMethods.firstOrNull {
-                    it.name == "e0" && it.parameterTypes.isEmpty()
+                    it.name == refreshKeyboardName && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
                 } ?: throw NoSuchMethodException("e0")
                 e0.isAccessible = true
                 e0.invoke(inst)
@@ -13153,7 +13176,7 @@ internal object WeTypeClipboardSearchUi {
             var ok = true
             runCatching {
                 val a2 = nClass.declaredMethods.firstOrNull {
-                    it.name == "A2" && it.parameterTypes.isEmpty()
+                    it.name == refreshCandidateName && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
                 } ?: throw NoSuchMethodException("A2")
                 a2.isAccessible = true
                 a2.invoke(inst)
@@ -13163,7 +13186,7 @@ internal object WeTypeClipboardSearchUi {
             }
             runCatching {
                 val e0 = nClass.declaredMethods.firstOrNull {
-                    it.name == "e0" && it.parameterTypes.isEmpty()
+                    it.name == refreshKeyboardName && it.parameterTypes.isEmpty() && it.returnType == Void.TYPE
                 } ?: throw NoSuchMethodException("e0")
                 e0.isAccessible = true
                 e0.invoke(inst)
@@ -13173,7 +13196,8 @@ internal object WeTypeClipboardSearchUi {
             }
             runCatching {
                 val n2 = nClass.declaredMethods.firstOrNull {
-                    it.name == "N2" && it.parameterTypes.size == 5 &&
+                    it.name == (if (uses402Layout) "P2" else "N2") && it.parameterTypes.size == 5 &&
+                        it.parameterTypes[0] == nClass && it.parameterTypes[1] == java.lang.Boolean.TYPE &&
                         java.lang.reflect.Modifier.isStatic(it.modifiers)
                 } ?: throw NoSuchMethodException("N2")
                 n2.isAccessible = true
@@ -14857,7 +14881,9 @@ internal object WeTypeClipboardSearchUi {
                     return false
                 }
             val bind = dCls.declaredMethods.firstOrNull {
-                it.name == "h" && it.parameterTypes.size == 5
+                (it.name == "h" || it.name == "j") && it.parameterTypes.size == 5 &&
+                    it.parameterTypes[0] == View::class.java && it.parameterTypes[1] == java.lang.Boolean.TYPE &&
+                    it.parameterTypes[2].isInstance(singleton) && java.lang.reflect.Modifier.isStatic(it.modifiers)
             } ?: run {
                 AndroidLog.e(TAG, "native skin: d.h(5) missing")
                 return false
@@ -14880,26 +14906,23 @@ internal object WeTypeClipboardSearchUi {
     private fun nativeScaledPx(method: String, arg: Int): Int? {
         return try {
             val cl = hostClassLoader ?: return null
-            var missing = true
-            for (clsName in NATIVE_SCALE_CLASSES) {
+            val scaleMethod = if (uses402Layout) when (method) {
+                "e0" -> "d0"
+                "g0" -> "f0"
+                else -> method
+            } else method
+            val classes = if (uses402Layout) arrayOf("com.tencent.wetype.plugin.hld.utils.p1") else NATIVE_SCALE_CLASSES
+            for (clsName in classes) {
                 val r1 = runCatching { Class.forName(clsName, false, cl) }.getOrNull()
                     ?: continue
-                val cands = r1.declaredMethods.filter {
-                    it.name == method && it.parameterTypes.size == 1
-                }
-                if (cands.isEmpty()) continue
-                missing = false
-                val m = cands.firstOrNull { it.parameterTypes[0] == Int::class.javaPrimitiveType }
-                    ?: cands[0]
+                val m = r1.declaredMethods.firstOrNull {
+                    it.name == scaleMethod && it.parameterTypes.contentEquals(arrayOf(Integer.TYPE)) &&
+                        it.returnType == Integer.TYPE && java.lang.reflect.Modifier.isStatic(it.modifiers)
+                } ?: continue
                 m.isAccessible = true
-                if (!java.lang.reflect.Modifier.isStatic(m.modifiers)) {
-                    AndroidLog.e(TAG, "native scale: $clsName.$method not static")
-                    return null
-                }
                 return (m.invoke(null, arg) as? Number)?.toInt()
             }
-            AndroidLog.e(TAG, if (missing) "native scale: $method(1) missing"
-            else "native scale: $method($arg) failed: non-numeric")
+            AndroidLog.e(TAG, "native scale: $scaleMethod(int) missing")
             null
         } catch (t: Throwable) {
             AndroidLog.e(TAG, "native scale: $method($arg) failed: $t")
@@ -14911,7 +14934,8 @@ internal object WeTypeClipboardSearchUi {
     private fun applyNativeFont(tv: android.widget.TextView, size: Int, fromCandidate: Boolean): Boolean {
         return try {
             val cl = hostClassLoader ?: return false
-            for (clsName in NATIVE_FONT_CLASSES) {
+            val classes = if (uses402Layout) arrayOf("com.tencent.wetype.plugin.hld.utils.l1") else NATIVE_FONT_CLASSES
+            for (clsName in classes) {
                 val n1 = runCatching { Class.forName(clsName, false, cl) }.getOrNull()
                     ?: continue
                 val inst = n1.declaredFields
@@ -14919,7 +14943,8 @@ internal object WeTypeClipboardSearchUi {
                     ?.also { it.isAccessible = true }
                     ?.get(null) ?: continue
                 val m = n1.declaredMethods.firstOrNull {
-                    it.name == "A3" && it.parameterTypes.size == 3
+                    it.name == (if (uses402Layout) "y3" else "A3") &&
+                        it.parameterTypes.contentEquals(arrayOf(android.widget.TextView::class.java, Integer.TYPE, java.lang.Boolean.TYPE))
                 } ?: continue
                 m.isAccessible = true
                 m.invoke(inst, tv, size, fromCandidate)

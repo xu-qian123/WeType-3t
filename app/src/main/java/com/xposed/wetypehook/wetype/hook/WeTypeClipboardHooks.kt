@@ -42,7 +42,7 @@ internal object WeTypeClipboardHooks {
             DexKitBridge.create(sourceDir).use { bridge ->
                 hookCrossDevicePersist(bridge, classLoader)
                 hookSystemPaste(bridge, classLoader)
-                hookRetentionCount(bridge, classLoader)
+                hookRetentionCount(classLoader)
                 hookRetentionDuration(bridge, classLoader)
                 hookTextLimit(bridge, classLoader)
                 hookExceedTip(bridge, classLoader)
@@ -169,35 +169,19 @@ internal object WeTypeClipboardHooks {
     /**
      * 3. 剪贴板条数上限解除 (返回 100000)
      */
-    private fun hookRetentionCount(bridge: DexKitBridge, classLoader: ClassLoader) {
+    private fun hookRetentionCount(classLoader: ClassLoader) {
         runCatching {
-            val method = bridge.findMethod {
-                searchPackages("com.tencent.wetype.plugin.hld.clipboard")
-                matcher {
-                    returnType = "long"
-                }
-            }.firstOrNull()?.getMethodInstance(classLoader)
-                ?: bridge.findMethod {
-                    searchPackages("com.tencent.wetype.plugin.hld.clipboard")
-                    matcher {
-                        returnType = "int"
-                    }
-                }.firstOrNull()?.getMethodInstance(classLoader)
-
-            if (method == null) {
-                Log.e("[$TAG] Failed to locate retention limit method")
-                return
-            }
+            // B.u compares currentNum with this getter on 3.5.3, 4.0.0 and 4.0.2.
+            // Numeric getters in the clipboard package include record IDs and timestamps.
+            val limits = classLoader.loadClass("com.tencent.wetype.plugin.hld.model.l0\$d")
+            val method = limits.getDeclaredMethod("a")
+            check(method.returnType == Integer.TYPE && !Modifier.isStatic(method.modifiers))
 
             method.hookReplace {
                 if (!WeTypeSettings.isRemoveClipboardRetentionLimitXposed()) {
                     return@hookReplace ProceedWithOriginal
                 }
-                if (method.returnType == java.lang.Long.TYPE) {
-                    UNLIMITED_RETENTION_COUNT
-                } else {
-                    UNLIMITED_RETENTION_COUNT.toInt()
-                }
+                UNLIMITED_RETENTION_COUNT.toInt()
             }
             Log.i("[$TAG] Hooked retentionCount: ${method.declaringClass.name}#${method.name}")
         }.onFailure {

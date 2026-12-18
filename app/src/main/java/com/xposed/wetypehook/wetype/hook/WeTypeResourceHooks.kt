@@ -737,7 +737,12 @@ internal object WeTypeResourceHooks {
             val cornerSetter = resolveKotlinPropertySetter(
                 owner = candidateViewClass,
                 propertyName = "cornerSize"
-            )
+            ) ?: candidateViewClass.declaredMethods.singleOrNull {
+                // 4.0.2 selfview.e#e0 writes the radius consumed by i(Context, Canvas, Rect).
+                candidateViewClass.name == CANDIDATE_SELF_VIEW_PACKAGE + "e" &&
+                    it.name == "e0" && it.returnType == Void.TYPE &&
+                    it.parameterTypes.contentEquals(arrayOf(Integer.TYPE)) && !Modifier.isStatic(it.modifiers)
+            }
             if (cornerSetter != null) {
                 cornerSetter.hookBefore { param ->
                     param.args[0] = WeTypeSettings.getCandidateBackgroundCornerXposed().roundToInt()
@@ -746,6 +751,7 @@ internal object WeTypeResourceHooks {
                 // WeType 3.4 and earlier stripped Kotlin metadata. Keep the old field as a narrow
                 // compatibility fallback, while locating the draw call by its stable signature.
                 val legacyCornerField = candidateViewClass.getDeclaredField("g").also {
+                    check(it.type == Integer.TYPE && !Modifier.isStatic(it.modifiers))
                     it.isAccessible = true
                 }
                 resolveCandidateBackgroundDrawMethod(candidateViewClass).hookBefore { param ->
@@ -773,15 +779,17 @@ internal object WeTypeResourceHooks {
             check(colorMethods.isNotEmpty()) {
                 "Failed to find candidate background color resolver"
             }
-            colorMethods.forEach { method ->
-                method.hookAfter { param ->
-                    val color = param.result as? Int ?: return@hookAfter
-                    if (Color.alpha(color) == 0) return@hookAfter
-                    param.result = withForcedAlpha(
-                        color,
-                        WeTypeSettings.getCandidateBackgroundAlphaXposed()
-                    )
-                }
+            // On 4.0.2 k() feeds Paint.setColor; F() is an unrelated lazy integer.
+            val backgroundColor = colorMethods.singleOrNull { it.name == "k" }
+                ?: colorMethods.singleOrNull()
+                ?: error("Ambiguous candidate background color resolver")
+            backgroundColor.hookAfter { param ->
+                val color = param.result as? Int ?: return@hookAfter
+                if (Color.alpha(color) == 0) return@hookAfter
+                param.result = withForcedAlpha(
+                    color,
+                    WeTypeSettings.getCandidateBackgroundAlphaXposed()
+                )
             }
             Log.i("Success: Hook candidate background alpha")
         }.onFailure {
